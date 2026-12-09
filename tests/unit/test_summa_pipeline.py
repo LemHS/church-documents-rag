@@ -3,6 +3,15 @@
 import pytest
 
 import document_lakehouse.ingestion.summa.pipeline as summa_pipeline
+from document_lakehouse.ingestion.summa.scraper import SummaPart
+
+FAKE_PARTS = [
+    SummaPart(part="I", part_of_part=None, did_hierarchy=-180, did_lang1=1304, did_lang2=1305, title="Summa Theologiae I"),
+    SummaPart(part="II", part_of_part="I", did_hierarchy=-181, did_lang1=1309, did_lang2=1310, title="Summa Theologiae I-II"),
+    SummaPart(part="II", part_of_part="II", did_hierarchy=-182, did_lang1=1314, did_lang2=1315, title="Summa Theologiae II-II"),
+    SummaPart(part="III", part_of_part=None, did_hierarchy=-183, did_lang1=1319, did_lang2=1320, title="Summa Theologiae III"),
+    SummaPart(part="Sup", part_of_part="III", did_hierarchy=-184, did_lang1=1324, did_lang2=1335, title="Summa Theologiae III-Sup"),
+]
 
 
 class FakeQuery:
@@ -26,11 +35,22 @@ class FakeQuery:
 
 
 class FakeSumma:
-    def __init__(self, totals=None, failures=None, default_total=0):
+    def __init__(self, totals=None, failures=None, default_total=0, parts=FAKE_PARTS):
         self.totals = dict(totals or {})
         self.default_total = default_total
         self.failures = dict(failures or {})
+        self.parts = list(parts)
         self.queries = []
+
+    def discover_parts(self, lang1="la", lang2="en"):
+        return list(self.parts)
+
+    def resolve_dids(self, part, part_of_part=None, lang1="la", lang2="en"):
+        part_code = part if part_of_part is None else f"{part_of_part}-{part}"
+        for entry in self.parts:
+            if entry.part_code == part_code:
+                return entry.did_hierarchy, entry.did_lang1, entry.did_lang2
+        raise KeyError(part_code)
 
     def fetch(self, query):
         self.queries.append(query)
@@ -79,21 +99,19 @@ def test_every_part_is_reached_with_its_own_dids(monkeypatch):
 
     assert [(q.part_of_part, q.part) for q in client.queries] == [
         (None, "I"),
-        (None, "I"),
         ("I", "II"),
         ("II", "II"),
         (None, "III"),
-        (None, "III"),
+        ("III", "Sup"),
     ]
     assert [(q.did_hierarchy, q.did_lang1, q.did_lang2) for q in client.queries] == [
-        (-15, 56, 57),
-        (-16, 60, 61),
-        (-17, 64, 65),
-        (-18, 68, 69),
-        (-19, 72, 73),
-        (-20, 76, 77),
+        (-180, 1304, 1305),
+        (-181, 1309, 1310),
+        (-182, 1314, 1315),
+        (-183, 1319, 1320),
+        (-184, 1324, 1335),
     ]
-    assert [query.start for query in client.queries] == [0] * 6
+    assert [query.start for query in client.queries] == [0] * 5
     assert len(df) == 0
 
 

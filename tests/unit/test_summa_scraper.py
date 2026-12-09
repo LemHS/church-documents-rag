@@ -30,17 +30,65 @@ class FakeResponse:
 
 
 class FakeSession:
-    def __init__(self, responses):
+    def __init__(self, responses, init_body=None):
         self.headers = {}
         self.responses = list(responses)
+        self.init_body = init_body
+        self.gets = []
         self.posts = []
         self.sent = []
+
+    def get(self, url, timeout=None):
+        self.gets.append({"url": url, "timeout": timeout})
+        response = FakeResponse(self.init_body)
+        self.sent.append(response)
+        return response
 
     def post(self, url, json=None, timeout=None):
         self.posts.append({"url": url, "json": json, "timeout": timeout})
         response = FakeResponse(self.responses.pop(0))
         self.sent.append(response)
         return response
+
+
+SAMPLE_INIT = {
+    "navTreeRoot": [
+        [
+            "Summa Theologiae",
+            [
+                [
+                    180,
+                    "Summa Theologiae I",
+                    [
+                        [1304, "Latina - Leonina", 1, "la", "text", "la", 0],
+                        [2973, "Latina", 1, "la", "text", "la", 1],
+                        [1305, "English - Freddoso", 1, "en", "text", "en-US", 10],
+                        [2974, "English - Shapcote", 1, "en", "text", "en-US", 11],
+                        [-180, "Index", 1, "", "index", "", None],
+                    ],
+                ],
+                [
+                    181,
+                    "Summa Theologiae I-II",
+                    [
+                        [1309, "Latina - Leonina", 1, "la", "text", "la", 0],
+                        [1310, "English - Freddoso", 1, "en", "text", "en-US", 10],
+                        [-181, "Index", 1, "", "index", "", None],
+                    ],
+                ],
+                [
+                    184,
+                    "Summa Theologiae III-Sup",
+                    [
+                        [1324, "Latina - Leonina", 1, "la", "text", "la", 0],
+                        [1335, "English - Mortensen", 1, "en", "text", "en-US", 10],
+                        [-184, "Index", 1, "", "index", "", None],
+                    ],
+                ],
+            ],
+        ]
+    ]
+}
 
 
 @pytest.fixture
@@ -70,13 +118,53 @@ def test_url_is_built_from_the_part():
     assert SummaQuery(part="II", part_of_part="I").url == "https://aquinas.cc/la/en/~ST.I-II"
     assert SummaQuery(part="II", part_of_part="II").url == "https://aquinas.cc/la/en/~ST.II-II"
     assert SummaQuery(part="III").url == "https://aquinas.cc/la/en/~ST.III"
+    assert SummaQuery(part="Sup", part_of_part="III").url == "https://aquinas.cc/la/en/~ST.III-Sup"
 
 
-def test_defaults_are_the_ones_the_notebook_passed():
+def test_defaults_leave_dids_unset_for_dynamic_resolution():
     query = SummaQuery(part="I")
 
     assert (query.start, query.length) == (0, 36)
-    assert (query.did_hierarchy, query.did_lang1, query.did_lang2) == (-15, 56, 57)
+    assert (query.did_hierarchy, query.did_lang1, query.did_lang2) == (None, None, None)
+
+
+def test_discover_parts_parses_nav_tree_and_caches():
+    session = FakeSession([], init_body=SAMPLE_INIT)
+    client = SummaTheologiae(session=session)
+
+    parts = client.discover_parts()
+    assert [(p.part_of_part, p.part, p.did_hierarchy, p.did_lang1, p.did_lang2) for p in parts] == [
+        (None, "I", -180, 1304, 1305),
+        ("I", "II", -181, 1309, 1310),
+        ("III", "Sup", -184, 1324, 1335),
+    ]
+    # second call uses the cache without hitting /api/init again
+    assert client.discover_parts() == parts
+    assert len(session.gets) == 1
+
+
+def test_fetch_resolves_dids_dynamically_when_omitted():
+    responses = [
+        [2, [[1, "h0"], [2, "h1"]]],
+        [2, [[10, "la0"], [11, "la1"]]],
+        [2, [[20, "en0"], [21, "en1"]]],
+    ]
+    session = FakeSession(responses, init_body=SAMPLE_INIT)
+    client = SummaTheologiae(session=session)
+
+    url, h, la, en = client.fetch(SummaQuery(part="II", part_of_part="I", start=0, length=2))
+
+    assert url == "https://aquinas.cc/la/en/~ST.I-II"
+    assert [post["json"]["did"] for post in session.posts] == [-181, 1309, 1310]
+    assert (h, la, en) == tuple(responses)
+
+
+def test_fetch_raises_on_security_error_response():
+    session = FakeSession([[0, "Security Error: must have read permission"]], init_body=SAMPLE_INIT)
+    client = SummaTheologiae(session=session)
+
+    with pytest.raises(RuntimeError, match="Security Error"):
+        client.fetch(SummaQuery(part="I", start=0, length=2))
 
 
 def test_referer_follows_each_query(recording):
