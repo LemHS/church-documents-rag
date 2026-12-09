@@ -59,3 +59,33 @@ def get_bible_book(translation):
         chapters_num.append(content.find(attrs={"class": "num-chapters"}).text)
 
     return books, chapters_num
+
+
+def get_bible_book_abbrev():
+    url = f"https://www.logos.com/bible-book-abbreviations"
+
+    response = requests.get(url, timeout=10)
+    response.raise_for_status()
+
+    soup = BeautifulSoup(response.text, "html.parser")
+
+    dct = {
+        "books": [],
+        "abbrevs": []
+    }
+
+    books = soup.find_all(class_=("builder-column css-qwv7lr", "builder-column css-fi5fmq"))
+
+    for book in books:
+        if book.find("h4"):
+            abbrevs = book.find_all("li")
+            for abbrev in abbrevs:
+                if abbrev.text.strip() == "":
+                    continue
+                if "Most common" in abbrev.text.strip():
+                    dct["abbrevs"].append(re.search(r"(?<=:).*", abbrev.text.strip(), re.DOTALL).group().strip().strip("."))
+                else:
+                    dct["abbrevs"].append(abbrev.text.strip().strip("."))
+                dct["books"].append(book.find("h4").text.strip().strip("."))
+
+    return url, dct
