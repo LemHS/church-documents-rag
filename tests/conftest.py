@@ -1,7 +1,20 @@
 """Shared test helpers."""
 
+import os
+from pathlib import Path
+import sys
+
 import pytest
 import requests
+
+# Ensure PySpark workers can resolve project modules and use the current python environment
+_REPO_ROOT = str(Path(__file__).resolve().parents[1])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+if _REPO_ROOT not in os.environ.get("PYTHONPATH", ""):
+    os.environ["PYTHONPATH"] = _REPO_ROOT + os.pathsep + os.environ.get("PYTHONPATH", "")
+os.environ.setdefault("PYSPARK_PYTHON", sys.executable)
+os.environ.setdefault("PYSPARK_DRIVER_PYTHON", sys.executable)
 
 
 class FakeResponse:
